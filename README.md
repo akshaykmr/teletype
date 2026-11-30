@@ -229,8 +229,8 @@ USAGE
   $ oorja harness-host:prepare [RUNTIMES...]
 
 ARGUMENTS
-  [RUNTIMES...]  (all|codex|claude-code|opencode|pi) [default: all] Agent runtimes to set up; use all to set up every
-                 supported runtime
+  [RUNTIMES...]  (all|codex|claude-code|pi) [default: all] Agent runtimes to set up; use all to set up every supported
+                 runtime
 
 DESCRIPTION
   Set up agent runtimes on this machine.

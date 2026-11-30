@@ -6,7 +6,7 @@ import ora from 'ora'
 import {BaseCommand} from 'oorja/lib/command'
 import {checkHarnessPrerequisites, loadHarnessHost} from 'oorja/lib/harnessHost/setup'
 
-const HARNESS_OPTIONS = ['all', 'codex', 'claude-code', 'opencode', 'pi']
+const HARNESS_OPTIONS = ['all', 'codex', 'claude-code', 'pi']
 
 export default class HarnessHostPrepare extends BaseCommand {
   static description = 'Set up agent runtimes on this machine.'
