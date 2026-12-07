@@ -10,6 +10,8 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    env:
+      PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,8 +26,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0'
 
       - name: Lint
         run: pnpm run lint
