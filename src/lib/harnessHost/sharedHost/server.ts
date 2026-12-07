@@ -86,7 +86,7 @@ export class SharedHostServer {
         if (message.command.type === 'message.submit') {
           this.options.roomsBySession.set(message.command.sessionId, message.roomId)
         }
-        void this.options.host.handleCommand(message.command, message.workdir)
+        this.options.host.handleCommand(message.command, message.workdir)
         break
       case 'state.emit':
         if (this.isPublisher(socket, message.roomId)) {
