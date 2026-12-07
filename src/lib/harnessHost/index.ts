@@ -1,7 +1,7 @@
 import * as os from 'node:os'
 
 import chalk from 'chalk'
-import type {HarnessCommand, HarnessEvent} from 'oorja-harness-host/messages'
+import type {HarnessCommand, HarnessEvent, StreamTextRequest} from 'oorja-harness-host/messages'
 import type {Channel} from 'phoenix'
 import ora from 'ora'
 
@@ -81,7 +81,18 @@ export class HarnessHostConnection {
       handleSessionJoin: this.sendCurrentState,
       handleSessionLeave: this.sendCurrentState,
     })
-    this.sharedHost.listen(this.broadcastEvent)
+    this.sharedHost.listen((message) => {
+      if (message.type === 'text.reply') {
+        this.channel.push('new_msg', {
+          to: [{session: message.requesterSession}],
+          t: 'harness',
+          e: true,
+          d: encrypt(message.event, this.options.roomKey),
+        })
+      } else {
+        this.broadcastEvent(message.event)
+      }
+    })
   }
 
   run = async () => {
@@ -109,12 +120,16 @@ export class HarnessHostConnection {
     if (!e || clientType !== 'user') {
       return
     }
-    const command = decrypt(d, this.options.roomKey) as HarnessCommand
+    const command = decrypt(d, this.options.roomKey) as HarnessCommand | StreamTextRequest
     const canWrite = userId === this.options.userId || this.options.multiplayer
     if (command.type !== 'turn.snapshot.request' && !canWrite) {
       return
     }
-    this.sharedHost.handleCommand(command)
+    if (command.type === 'text.stream') {
+      this.sharedHost.streamText(command, session)
+    } else {
+      this.sharedHost.handleCommand(command)
+    }
   }
 
   private handleError = (error: unknown) => {

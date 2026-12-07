@@ -2,12 +2,16 @@ import {chmod, rm} from 'node:fs/promises'
 import {createServer, type Server, type Socket} from 'node:net'
 
 import type {HarnessHost} from 'oorja-harness-host/host'
-import type {HarnessCommand, HarnessEvent} from 'oorja-harness-host/messages'
+import type {HarnessCommand, HarnessEvent, StreamTextEvent, StreamTextPart, StreamTextRequest} from 'oorja-harness-host/messages'
 
 export type ClientMessage =
-  {type: 'command'; roomId: string; command: HarnessCommand; workdir: string} | {type: 'state.emit'; roomId: string}
+  | {type: 'command'; roomId: string; command: HarnessCommand; workdir: string}
+  | {type: 'state.emit'; roomId: string}
+  | {type: 'text.stream'; roomId: string; request: StreamTextRequest; requesterSession: string}
 
-export type ServerMessage = {type: 'event'; event: HarnessEvent}
+export type ServerMessage =
+  | {type: 'event'; event: HarnessEvent}
+  | {type: 'text.reply'; event: StreamTextEvent; requesterSession: string}
 
 export class SharedHostServer {
   static start = async ({
@@ -80,11 +84,34 @@ export class SharedHostServer {
       case 'command':
         void this.host.handleCommand(message.command, message.workdir)
         break
+      case 'text.stream':
+        void this.streamText(socket, message.request, message.requesterSession)
+        break
       case 'state.emit':
         if (this.isPublisher(socket, message.roomId)) {
           sendMessage(socket, {type: 'event', event: this.host.getState()})
         }
         break
+    }
+  }
+
+  private streamText = async (socket: Socket, request: StreamTextRequest, requesterSession: string) => {
+    const reply = (part: StreamTextPart) => {
+      if (!socket.destroyed) {
+        sendMessage(socket, {
+          type: 'text.reply',
+          requesterSession,
+          event: {type: 'text.stream.part', requestId: request.requestId, part},
+        })
+      }
+    }
+    try {
+      if (typeof this.host.streamText !== 'function') {
+        throw new Error('Update oorja-harness-host to use text streaming')
+      }
+      await this.host.streamText(request, reply)
+    } catch (error) {
+      reply({type: 'error', error: error instanceof Error ? error.message : String(error)})
     }
   }
 
