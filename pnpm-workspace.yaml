@@ -22,3 +22,4 @@ minimumReleaseAgeExclude:
   - '@earendil-works/pi-telemetry@1.6.1'
   - '@earendil-works/pi-tui@1.6.1'
   - oorja-harness-host@0.2.21
+  - oorja-harness-host@0.2.23

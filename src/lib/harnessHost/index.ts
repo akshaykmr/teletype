@@ -81,7 +81,7 @@ export class HarnessHostConnection {
       handleSessionJoin: this.sendCurrentState,
       handleSessionLeave: this.sendCurrentState,
     })
-    this.sharedHost.listen(this.broadcastEvent)
+    this.sharedHost.listen(this.sendEvent)
   }
 
   run = async () => {
@@ -111,10 +111,15 @@ export class HarnessHostConnection {
     }
     const command = decrypt(d, this.options.roomKey) as HarnessCommand
     const canWrite = userId === this.options.userId || this.options.multiplayer
-    if (command.type !== 'turn.snapshot.request' && !canWrite) {
-      return
+    switch (command.type) {
+      case 'turn.snapshot.request':
+        break
+      default:
+        if (!canWrite) {
+          return
+        }
     }
-    this.sharedHost.handleCommand(command)
+    this.sharedHost.handleCommand(command, session)
   }
 
   private handleError = (error: unknown) => {
@@ -154,9 +159,9 @@ export class HarnessHostConnection {
     }
   }
 
-  private broadcastEvent = (event: HarnessEvent) => {
+  private sendEvent = (event: HarnessEvent, recipient?: string) => {
     this.channel.push('new_msg', {
-      b: true,
+      ...(recipient ? {to: [{session: recipient}]} : {b: true}),
       t: 'harness',
       e: true,
       d: encrypt(event, this.options.roomKey),
