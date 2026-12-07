@@ -32,7 +32,7 @@ export class SharedHarnessHost {
     private readonly owner: SharedHostOwner,
   ) {}
 
-  listen = (receive: (message: ServerMessage) => void) => {
+  listen = (receive: (event: HarnessEvent, recipient?: string) => void) => {
     this.client.listen(receive)
   }
 
@@ -80,10 +80,10 @@ class SharedHostClient {
     private readonly startServer: () => Promise<void>,
   ) {}
 
-  listen = (receive: (message: ServerMessage) => void) => {
-    this.pendingMessages.forEach(receive)
+  listen = (receive: (event: HarnessEvent, recipient?: string) => void) => {
+    this.pendingMessages.forEach(({event, recipient}) => receive(event, recipient))
     this.pendingMessages = []
-    this.receive = receive
+    this.receive = ({event, recipient}) => receive(event, recipient)
   }
 
   handleCommand = (command: HarnessCommand, senderSession: string) => {
