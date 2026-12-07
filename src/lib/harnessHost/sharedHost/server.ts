@@ -148,43 +148,39 @@ const sendEventToRooms = (
   roomsByRequest: Map<string, {roomId: string; senderSession: string}>,
   event: HarnessEvent,
 ) => {
-  switch (event.type) {
-    case 'host.state': {
-      const rooms = new Set<string>()
-      for (const [socket, roomId] of connections) {
-        if (!rooms.has(roomId)) {
-          rooms.add(roomId)
-          sendMessage(socket, {type: 'event', event: stateForRoom(event, roomId, roomsBySession)})
-        }
+  if (event.type === 'host.state') {
+    const rooms = new Set<string>()
+    for (const [socket, roomId] of connections) {
+      if (!rooms.has(roomId)) {
+        rooms.add(roomId)
+        sendMessage(socket, {type: 'event', event: stateForRoom(event, roomId, roomsBySession)})
       }
-      return
     }
-    case 'text.stream.part': {
-      const request = roomsByRequest.get(event.requestId)
-      if (request) {
-        for (const [socket, roomId] of connections) {
-          if (roomId === request.roomId) {
-            sendMessage(socket, {type: 'event', event, recipient: request.senderSession})
-            break
-          }
-        }
-      }
-      switch (event.part.type) {
-        case 'finish':
-        case 'error':
-          roomsByRequest.delete(event.requestId)
-          break
-      }
-      return
+    return
+  }
+
+  if (event.type === 'text.stream.part') {
+    const request = roomsByRequest.get(event.requestId)
+    if (request) {
+      sendToRoom(connections, request.roomId, {type: 'event', event, recipient: request.senderSession})
     }
-    default: {
-      const roomId = roomsBySession.get(event.sessionId)
-      for (const [socket, connectionRoomId] of connections) {
-        if (connectionRoomId === roomId) {
-          sendMessage(socket, {type: 'event', event})
-          break
-        }
-      }
+    if (event.part.type === 'finish' || event.part.type === 'error') {
+      roomsByRequest.delete(event.requestId)
+    }
+    return
+  }
+
+  const roomId = roomsBySession.get(event.sessionId)
+  if (roomId) {
+    sendToRoom(connections, roomId, {type: 'event', event})
+  }
+}
+
+const sendToRoom = (connections: Map<Socket, string>, roomId: string, message: ServerMessage) => {
+  for (const [socket, connectionRoomId] of connections) {
+    if (connectionRoomId === roomId) {
+      sendMessage(socket, message)
+      return
     }
   }
 }
