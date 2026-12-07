@@ -10,6 +10,8 @@ export type ClientMessage =
 
 export type ServerMessage = {type: 'event'; event: HarnessEvent; recipient?: string}
 
+type TextRequester = {socket: Socket; session: string}
+
 export class SharedHostServer {
   static start = async ({
     socketPath,
@@ -21,9 +23,9 @@ export class SharedHostServer {
     const connections = new Set<Socket>()
     const roomsByConnection = new Map<Socket, string>()
     const roomsBySession = new Map<string, string>()
-    const roomsByRequest = new Map<string, {roomId: string; senderSession: string}>()
-    const host = await createHost((event) => sendEventToRooms(roomsByConnection, roomsBySession, roomsByRequest, event))
-    const server = new SharedHostServer({socketPath, host, connections, roomsByConnection, roomsBySession, roomsByRequest})
+    const requesters = new Map<string, TextRequester>()
+    const host = await createHost((event) => sendEvent(roomsByConnection, roomsBySession, requesters, event))
+    const server = new SharedHostServer({socketPath, host, connections, roomsByConnection, roomsBySession, requesters})
     try {
       await server.listen()
     } catch (error) {
@@ -42,7 +44,7 @@ export class SharedHostServer {
       connections: Set<Socket>
       roomsByConnection: Map<Socket, string>
       roomsBySession: Map<string, string>
-      roomsByRequest: Map<string, {roomId: string; senderSession: string}>
+      requesters: Map<string, TextRequester>
     },
   ) {
     this.server = createServer(this.handleConnection)
@@ -54,7 +56,7 @@ export class SharedHostServer {
     this.options.connections.clear()
     this.options.roomsByConnection.clear()
     this.options.roomsBySession.clear()
-    this.options.roomsByRequest.clear()
+    this.options.requesters.clear()
     await closed
     await this.options.host.stop()
     await removeSocket(this.options.socketPath)
@@ -80,6 +82,11 @@ export class SharedHostServer {
     socket.once('close', () => {
       this.options.connections.delete(socket)
       this.options.roomsByConnection.delete(socket)
+      for (const [requestId, requester] of this.options.requesters) {
+        if (requester.socket === socket) {
+          this.options.requesters.delete(requestId)
+        }
+      }
     })
   }
 
@@ -92,10 +99,7 @@ export class SharedHostServer {
             this.options.roomsBySession.set(message.command.sessionId, message.roomId)
             break
           case 'text.stream':
-            this.options.roomsByRequest.set(message.command.requestId, {
-              roomId: message.roomId,
-              senderSession: message.senderSession,
-            })
+            this.options.requesters.set(message.command.requestId, {socket, session: message.senderSession})
             break
         }
         this.options.host.handleCommand(message.command, message.workdir)
@@ -142,12 +146,23 @@ const removeSocket = async (socketPath: string) => {
   }
 }
 
-const sendEventToRooms = (
+const sendEvent = (
   connections: Map<Socket, string>,
   roomsBySession: Map<string, string>,
-  roomsByRequest: Map<string, {roomId: string; senderSession: string}>,
+  requesters: Map<string, TextRequester>,
   event: HarnessEvent,
 ) => {
+  if (event.type === 'text.stream.part') {
+    const requester = requesters.get(event.requestId)
+    if (requester) {
+      sendMessage(requester.socket, {type: 'event', event, recipient: requester.session})
+    }
+    if (event.part.type === 'finish' || event.part.type === 'error') {
+      requesters.delete(event.requestId)
+    }
+    return
+  }
+
   if (event.type === 'host.state') {
     const rooms = new Set<string>()
     for (const [socket, roomId] of connections) {
@@ -159,27 +174,10 @@ const sendEventToRooms = (
     return
   }
 
-  if (event.type === 'text.stream.part') {
-    const request = roomsByRequest.get(event.requestId)
-    if (request) {
-      sendToRoom(connections, request.roomId, {type: 'event', event, recipient: request.senderSession})
-    }
-    if (event.part.type === 'finish' || event.part.type === 'error') {
-      roomsByRequest.delete(event.requestId)
-    }
-    return
-  }
-
   const roomId = roomsBySession.get(event.sessionId)
-  if (roomId) {
-    sendToRoom(connections, roomId, {type: 'event', event})
-  }
-}
-
-const sendToRoom = (connections: Map<Socket, string>, roomId: string, message: ServerMessage) => {
   for (const [socket, connectionRoomId] of connections) {
     if (connectionRoomId === roomId) {
-      sendMessage(socket, message)
+      sendMessage(socket, {type: 'event', event})
       return
     }
   }
