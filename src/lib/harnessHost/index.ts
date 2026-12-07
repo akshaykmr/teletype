@@ -113,7 +113,6 @@ export class HarnessHostConnection {
     const canWrite = userId === this.options.userId || this.options.multiplayer
     switch (command.type) {
       case 'turn.snapshot.request':
-      case 'text.stream':
         break
       default:
         if (!canWrite) {
