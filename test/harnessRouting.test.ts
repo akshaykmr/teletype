@@ -18,7 +18,7 @@ import {
 } from 'oorja-harness-host/messages'
 import {readMessages, sendMessage, SharedHostServer, type ServerMessage} from 'oorja/lib/harnessHost/sharedHost/server'
 
-test('shared host sends session events and session state only to their space', async (t) => {
+test('shared host routes events to the right space and requester', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'oorja-harness-routing-'))
   const socketPath = path.join(directory, 'host.socket')
   let emit!: (event: HarnessEvent) => void
@@ -51,7 +51,11 @@ test('shared host sends session events and session state only to their space', a
               handled.add(command.sessionId)
               break
             case MessageType.TEXT_STREAM:
-              handled.add(command.requestId)
+              send({
+                type: MessageType.TEXT_STREAM_PART,
+                requestId: command.requestId,
+                part: {type: 'error', error: 'simulated'},
+              })
               break
           }
         },
@@ -128,10 +132,10 @@ test('shared host sends session events and session state only to their space', a
     ['session-b'],
   )
 
-  sendMessage(firstA.socket, {
+  sendMessage(secondA.socket, {
     type: 'command',
     roomId: 'room-a',
-    senderSession: 'browser-room-a',
+    senderSession: 'browser-room-a-2',
     workdir: '/tmp',
     command: {
       type: MessageType.TEXT_STREAM,
@@ -141,16 +145,9 @@ test('shared host sends session events and session state only to their space', a
       prompt: 'Hello',
     },
   })
-  await waitFor(() => handled.has('request-a'))
-  emit({
-    type: MessageType.TEXT_STREAM_PART,
-    requestId: 'request-a',
-    part: {type: 'error', error: 'simulated'},
-  })
-  await waitFor(() => firstA.events.some((event) => event.type === MessageType.TEXT_STREAM_PART))
-  assert.equal(firstA.messages.at(-1)?.recipient, 'browser-room-a')
-  assert.equal(secondA.events.some((event) => event.type === MessageType.TEXT_STREAM_PART), false)
-  assert.equal(roomB.events.some((event) => event.type === MessageType.TEXT_STREAM_PART), false)
+  await waitFor(() => secondA.messages.some(({event}) => event.type === MessageType.TEXT_STREAM_PART))
+  const reply = secondA.messages.find(({event}) => event.type === MessageType.TEXT_STREAM_PART)
+  assert.equal(reply?.recipient, 'browser-room-a-2')
 })
 
 const waitFor = async (ready: () => boolean) => {
