@@ -1,7 +1,7 @@
 import * as os from 'node:os'
 
 import chalk from 'chalk'
-import type {HarnessCommand, HarnessEvent} from 'oorja-harness-host/messages'
+import type {HarnessCommand} from 'oorja-harness-host/messages'
 import type {Channel} from 'phoenix'
 import ora from 'ora'
 
@@ -12,6 +12,7 @@ import type {EncryptedPayload} from 'oorja/lib/encryption'
 import {logger} from 'oorja/lib/log'
 import {Unauthorized} from 'oorja/lib/connect/errors'
 import {SharedHarnessHost} from 'oorja/lib/harnessHost/sharedHost/index'
+import type {ServerMessage} from 'oorja/lib/harnessHost/sharedHost/server'
 import {Future, logErrorAndExit} from 'oorja/lib/utils'
 
 import {loadHarnessHost} from 'oorja/lib/harnessHost/setup'
@@ -81,7 +82,7 @@ export class HarnessHostConnection {
       handleSessionJoin: this.sendCurrentState,
       handleSessionLeave: this.sendCurrentState,
     })
-    this.sharedHost.listen(this.broadcastEvent)
+    this.sharedHost.listen(this.sendEvent)
   }
 
   run = async () => {
@@ -111,10 +112,16 @@ export class HarnessHostConnection {
     }
     const command = decrypt(d, this.options.roomKey) as HarnessCommand
     const canWrite = userId === this.options.userId || this.options.multiplayer
-    if (command.type !== 'turn.snapshot.request' && !canWrite) {
-      return
+    switch (command.type) {
+      case 'turn.snapshot.request':
+      case 'text.stream':
+        break
+      default:
+        if (!canWrite) {
+          return
+        }
     }
-    this.sharedHost.handleCommand(command)
+    this.sharedHost.handleCommand(command, session)
   }
 
   private handleError = (error: unknown) => {
@@ -154,9 +161,9 @@ export class HarnessHostConnection {
     }
   }
 
-  private broadcastEvent = (event: HarnessEvent) => {
+  private sendEvent = ({event, recipient}: ServerMessage) => {
     this.channel.push('new_msg', {
-      b: true,
+      ...(recipient ? {to: [{session: recipient}]} : {b: true}),
       t: 'harness',
       e: true,
       d: encrypt(event, this.options.roomKey),

@@ -16,7 +16,7 @@ import {
   type HarnessEvent,
   type HostState,
 } from 'oorja-harness-host/messages'
-import {readMessages, sendMessage, SharedHostServer} from 'oorja/lib/harnessHost/sharedHost/server'
+import {readMessages, sendMessage, SharedHostServer, type ServerMessage} from 'oorja/lib/harnessHost/sharedHost/server'
 
 test('shared host sends session events and session state only to their space', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'oorja-harness-routing-'))
@@ -46,7 +46,14 @@ test('shared host sends session events and session state only to their space', a
       return {
         getState: () => state,
         handleCommand: async (command: HarnessCommand) => {
-          handled.add(command.sessionId)
+          switch (command.type) {
+            case MessageType.MESSAGE_SUBMIT:
+              handled.add(command.sessionId)
+              break
+            case MessageType.TEXT_STREAM:
+              handled.add(command.requestId)
+              break
+          }
         },
         stop: async () => {},
       }
@@ -61,9 +68,13 @@ test('shared host sends session events and session state only to their space', a
     const socket = connect(socketPath)
     await once(socket, 'connect')
     const events: HarnessEvent[] = []
-    readMessages<{type: 'event'; event: HarnessEvent}>(socket, ({event}) => events.push(event))
+    const messages: ServerMessage[] = []
+    readMessages<ServerMessage>(socket, (message) => {
+      messages.push(message)
+      events.push(message.event)
+    })
     sendMessage(socket, {type: 'state.emit', roomId})
-    return {socket, events}
+    return {socket, events, messages}
   }
 
   const firstA = await join('room-a')
@@ -76,6 +87,7 @@ test('shared host sends session events and session state only to their space', a
     sendMessage(socket, {
       type: 'command',
       roomId,
+      senderSession: `browser-${roomId}`,
       workdir: '/tmp',
       command: {type: MessageType.MESSAGE_SUBMIT, sessionId} as HarnessCommand,
     })
@@ -115,6 +127,30 @@ test('shared host sends session events and session state only to their space', a
     roomB.events.filter((event) => event.type === MessageType.HOST_STATE).at(-1)?.sessions.map(({sessionId}) => sessionId),
     ['session-b'],
   )
+
+  sendMessage(firstA.socket, {
+    type: 'command',
+    roomId: 'room-a',
+    senderSession: 'browser-room-a',
+    workdir: '/tmp',
+    command: {
+      type: MessageType.TEXT_STREAM,
+      requestId: 'request-a',
+      harnessId: HarnessId.CODEX,
+      model: 'codex',
+      prompt: 'Hello',
+    },
+  })
+  await waitFor(() => handled.has('request-a'))
+  emit({
+    type: MessageType.TEXT_STREAM_PART,
+    requestId: 'request-a',
+    part: {type: 'error', error: 'simulated'},
+  })
+  await waitFor(() => firstA.events.some((event) => event.type === MessageType.TEXT_STREAM_PART))
+  assert.equal(firstA.messages.at(-1)?.recipient, 'browser-room-a')
+  assert.equal(secondA.events.some((event) => event.type === MessageType.TEXT_STREAM_PART), false)
+  assert.equal(roomB.events.some((event) => event.type === MessageType.TEXT_STREAM_PART), false)
 })
 
 const waitFor = async (ready: () => boolean) => {

@@ -32,12 +32,12 @@ export class SharedHarnessHost {
     private readonly owner: SharedHostOwner,
   ) {}
 
-  listen = (receive: (event: HarnessEvent) => void) => {
+  listen = (receive: (message: ServerMessage) => void) => {
     this.client.listen(receive)
   }
 
-  handleCommand = (command: HarnessCommand) => {
-    this.client.handleCommand(command)
+  handleCommand = (command: HarnessCommand, senderSession: string) => {
+    this.client.handleCommand(command, senderSession)
   }
 
   emitState = () => {
@@ -68,9 +68,9 @@ class SharedHostClient {
   }
 
   private state: ConnectionState = {type: 'connecting'}
-  private pendingEvents: HarnessEvent[] = []
-  private receive = (event: HarnessEvent) => {
-    this.pendingEvents.push(event)
+  private pendingMessages: ServerMessage[] = []
+  private receive = (message: ServerMessage) => {
+    this.pendingMessages.push(message)
   }
 
   private constructor(
@@ -80,16 +80,17 @@ class SharedHostClient {
     private readonly startServer: () => Promise<void>,
   ) {}
 
-  listen = (receive: (event: HarnessEvent) => void) => {
-    this.pendingEvents.forEach(receive)
-    this.pendingEvents = []
+  listen = (receive: (message: ServerMessage) => void) => {
+    this.pendingMessages.forEach(receive)
+    this.pendingMessages = []
     this.receive = receive
   }
 
-  handleCommand = (command: HarnessCommand) => {
+  handleCommand = (command: HarnessCommand, senderSession: string) => {
     sendMessage(this.connectedSocket(), {
       type: 'command',
       roomId: this.roomId,
+      senderSession,
       command,
       workdir: this.workdir,
     })
@@ -114,7 +115,7 @@ class SharedHostClient {
       return
     }
     this.state = {type: 'connected', socket}
-    readMessages<ServerMessage>(socket, ({event}) => this.receive(event))
+    readMessages<ServerMessage>(socket, (message) => this.receive(message))
     socket.once('close', () => this.handleClose(socket))
   }
 

@@ -5,9 +5,10 @@ import type {HarnessHost} from 'oorja-harness-host/host'
 import type {HarnessCommand, HarnessEvent, HostState} from 'oorja-harness-host/messages'
 
 export type ClientMessage =
-  {type: 'command'; roomId: string; command: HarnessCommand; workdir: string} | {type: 'state.emit'; roomId: string}
+  | {type: 'command'; roomId: string; senderSession: string; command: HarnessCommand; workdir: string}
+  | {type: 'state.emit'; roomId: string}
 
-export type ServerMessage = {type: 'event'; event: HarnessEvent}
+export type ServerMessage = {type: 'event'; event: HarnessEvent; recipient?: string}
 
 export class SharedHostServer {
   static start = async ({
@@ -20,8 +21,9 @@ export class SharedHostServer {
     const connections = new Set<Socket>()
     const roomsByConnection = new Map<Socket, string>()
     const roomsBySession = new Map<string, string>()
-    const host = await createHost((event) => sendEventToRooms(roomsByConnection, roomsBySession, event))
-    const server = new SharedHostServer({socketPath, host, connections, roomsByConnection, roomsBySession})
+    const roomsByRequest = new Map<string, {roomId: string; senderSession: string}>()
+    const host = await createHost((event) => sendEventToRooms(roomsByConnection, roomsBySession, roomsByRequest, event))
+    const server = new SharedHostServer({socketPath, host, connections, roomsByConnection, roomsBySession, roomsByRequest})
     try {
       await server.listen()
     } catch (error) {
@@ -40,6 +42,7 @@ export class SharedHostServer {
       connections: Set<Socket>
       roomsByConnection: Map<Socket, string>
       roomsBySession: Map<string, string>
+      roomsByRequest: Map<string, {roomId: string; senderSession: string}>
     },
   ) {
     this.server = createServer(this.handleConnection)
@@ -51,6 +54,7 @@ export class SharedHostServer {
     this.options.connections.clear()
     this.options.roomsByConnection.clear()
     this.options.roomsBySession.clear()
+    this.options.roomsByRequest.clear()
     await closed
     await this.options.host.stop()
     await removeSocket(this.options.socketPath)
@@ -83,8 +87,16 @@ export class SharedHostServer {
     this.options.roomsByConnection.set(socket, message.roomId)
     switch (message.type) {
       case 'command':
-        if (message.command.type === 'message.submit') {
-          this.options.roomsBySession.set(message.command.sessionId, message.roomId)
+        switch (message.command.type) {
+          case 'message.submit':
+            this.options.roomsBySession.set(message.command.sessionId, message.roomId)
+            break
+          case 'text.stream':
+            this.options.roomsByRequest.set(message.command.requestId, {
+              roomId: message.roomId,
+              senderSession: message.senderSession,
+            })
+            break
         }
         this.options.host.handleCommand(message.command, message.workdir)
         break
@@ -133,24 +145,46 @@ const removeSocket = async (socketPath: string) => {
 const sendEventToRooms = (
   connections: Map<Socket, string>,
   roomsBySession: Map<string, string>,
+  roomsByRequest: Map<string, {roomId: string; senderSession: string}>,
   event: HarnessEvent,
 ) => {
-  if (event.type === 'host.state') {
-    const rooms = new Set<string>()
-    for (const [socket, roomId] of connections) {
-      if (!rooms.has(roomId)) {
-        rooms.add(roomId)
-        sendMessage(socket, {type: 'event', event: stateForRoom(event, roomId, roomsBySession)})
+  switch (event.type) {
+    case 'host.state': {
+      const rooms = new Set<string>()
+      for (const [socket, roomId] of connections) {
+        if (!rooms.has(roomId)) {
+          rooms.add(roomId)
+          sendMessage(socket, {type: 'event', event: stateForRoom(event, roomId, roomsBySession)})
+        }
       }
+      return
     }
-    return
-  }
-
-  const roomId = roomsBySession.get(event.sessionId)
-  for (const [socket, connectionRoomId] of connections) {
-    if (connectionRoomId === roomId) {
-      sendMessage(socket, {type: 'event', event})
-      break
+    case 'text.stream.part': {
+      const request = roomsByRequest.get(event.requestId)
+      if (request) {
+        for (const [socket, roomId] of connections) {
+          if (roomId === request.roomId) {
+            sendMessage(socket, {type: 'event', event, recipient: request.senderSession})
+            break
+          }
+        }
+      }
+      switch (event.part.type) {
+        case 'finish':
+        case 'error':
+          roomsByRequest.delete(event.requestId)
+          break
+      }
+      return
+    }
+    default: {
+      const roomId = roomsBySession.get(event.sessionId)
+      for (const [socket, connectionRoomId] of connections) {
+        if (connectionRoomId === roomId) {
+          sendMessage(socket, {type: 'event', event})
+          break
+        }
+      }
     }
   }
 }
