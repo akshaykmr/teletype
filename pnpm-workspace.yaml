@@ -1,5 +1,6 @@
 allowBuilds:
   '@google/genai': false
+  cbor-extract: false
   node-pty: true
   protobufjs: false
   unrs-resolver: true
