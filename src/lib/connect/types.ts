@@ -1,4 +1,4 @@
-type ProfileType = 'GitHub' | 'Google' | 'anon'
+type ProfileType = 'GitHub' | 'Google' | 'email' | 'anon'
 
 export type RoomApp = {
   appId: string
